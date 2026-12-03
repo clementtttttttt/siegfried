@@ -39,10 +39,13 @@ inline static void* syscall3(syscalls_t func,void* in1, void* in2,void*  in3){
 	return (void*) retval;
 }
 
-#define syscall5(func,in1, in2,  in3, in4, in5)\
-    register unsigned long in4_r8 __asm__("r8") = in4;\
-    register unsigned long in5_r9 __asm__("r9") = in5;\
-    asm volatile ("int $0xf0"::"D"(func), "S"(in1), "d"(in2), "c"(in3), "r"(in4_r8), "r"(in5_r9));
+inline static void* syscall5(syscalls_t func,void* in1, void* in2,void*  in3, void* in4, void* in5){
+    register unsigned long in4_r8 __asm__("r8") = (unsigned long)in4;
+    register unsigned long in5_r9 __asm__("r9") = (unsigned long)in5;
+    unsigned long retval;
+    asm volatile ("int $0xf0":"=a"(retval):"D"(func), "S"(in1), "d"(in2), "c"(in3), "r"(in4_r8), "r"(in5_r9));
+	return (void*) retval;
+}
 
 
 inline static void* syscall4(syscalls_t func,void* in1, void* in2,void*  in3, void* in4){

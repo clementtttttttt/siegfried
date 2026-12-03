@@ -3,34 +3,36 @@
 
 int setjmp(jmp_buf in);
 asm ("\
-setjmp:		\
-	mov %rbx,(%rdi);         /* rdi is jmp_buf, move registers onto it */\
-	mov %rbp,8(%rdi);	\
-	mov %r12,16(%rdi);	\
-	mov %r13,24(%rdi);	\
-	mov %r14,32(%rdi);	\
-	mov %r15,40(%rdi);	\
-	lea 8(%rsp),%rdx  ;      /* this is our rsp WITHOUT current ret addr */\
-	mov %rdx,48(%rdi);	\
-	mov (%rsp),%rdx   ;      /* save return addr ptr for new rip */\
-	mov %rdx,56(%rdi);\
-	xor %eax,%eax   ;        /* always return 0 */\
+setjmp:                         \
+	movq %rbx, 0(%rdi);         /* rdi is jmp_buf, save callee-saved regs */\
+	movq %rbp, 8(%rdi);	\
+	movq %r12, 16(%rdi);	\
+	movq %r13, 24(%rdi);	\
+	movq %r14, 32(%rdi);	\
+	movq %r15, 40(%rdi);	\
+	leaq 8(%rsp), %rdx;         /* rsp as it will be after our ret */\
+	movq %rdx, 48(%rdi);	\
+	movq (%rsp), %rdx;          /* return address */\
+	movq %rdx, 56(%rdi);	\
+	xorl %eax, %eax;            /* setjmp returns 0 */\
 	ret;"
 );
 
 void longjmp(jmp_buf in, int value);
 asm("\
-longjmp: \
-	xor %eax,%eax;\
-	cmp $1,%esi;             /* CF = val ? 0 : 1 */ \
-	adc %esi,%eax;           /* eax = val + !val */ \
-	mov (%rdi),%rbx;        /* rdi is the jmp_buf, restore regs from it */ \
-	mov 8(%rdi),%rbp;\
-	mov 16(%rdi),%r12; \
-	mov 24(%rdi),%r13;\
-	mov 32(%rdi),%r14;\
-	mov 40(%rdi),%r15;\
-	mov 48(%rdi),%rsp;\
-	jmp *56(%rdi);           /* goto saved address without altering rsp */\
+longjmp:                        \
+	movl %esi, %eax;            /* eax = value */\
+	testl %eax, %eax;           \
+	jne 1f;                     \
+	movl $1, %eax;              /* longjmp(in, 0) must return 1 */\
+1:                              \
+	movq 0(%rdi), %rbx;         /* rdi is the jmp_buf, restore regs */\
+	movq 8(%rdi), %rbp;\
+	movq 16(%rdi), %r12; \
+	movq 24(%rdi), %r13;\
+	movq 32(%rdi), %r14;\
+	movq 40(%rdi), %r15;\
+	movq 48(%rdi), %rsp;\
+	jmp *56(%rdi);              /* jump to saved return address */\
 	"
 );

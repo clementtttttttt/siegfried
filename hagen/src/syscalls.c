@@ -43,11 +43,13 @@ int close(int file){
 char **environ; /* pointer to array of char * strings that define the current environment variables */
 int execve(char *name, char **argv, char **env){
 	long retval = (long)syscall4(sys_spawn, name, argv , env, 0);
-	if(!retval){ //error
-		return -errno;
+	if(retval < 0){ //error
+		errno = (int)-retval;
+		return -1;
 	}
 
 	syscall1(sys_exit, 0);
+	__builtin_unreachable();
 }
 
 

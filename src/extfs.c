@@ -571,7 +571,7 @@ long
 		
 
 	
-		if(!(inode_tab->types_n_perm & 0x4000) ){ //not a dir        
+		if(!(inode_tab->types_n_perm & EXTFS_DIR_TYPE) ){ //not a dir        
 			return -ENOTDIR;
 		}
 		
