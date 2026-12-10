@@ -49,6 +49,9 @@ long diskman_gpt_read(unsigned long inode, unsigned long off, unsigned long num,
 
     gpt_partlist_ent *e = gpt_find_ent(inode);
 
+    if(!e || !e->disk)
+        return -1;
+
     e->disk->read_func(e->disk->inode, e->lba_start*512 + off, num, buf);
 
 
@@ -58,6 +61,9 @@ long diskman_gpt_read(unsigned long inode, unsigned long off, unsigned long num,
  long diskman_gpt_write(unsigned long inode, unsigned long off, unsigned long num, void *buf){
 
     gpt_partlist_ent *e = gpt_find_ent(inode);
+
+    if(!e || !e->disk)
+        return -1;
 
     e->disk->write_func(e->disk->inode, e->lba_start*512 + off, num, buf);
 
@@ -90,13 +96,22 @@ asm("sti");
     draw_string("PARTENT SZ=");
     draw_hex(head.parts_ent_sz);
 
-	    char esect[head.parts_ent_sz];
+    //sanity check gpt geometry before trusting it, the disk could be lying
+    if(head.parts_ent_sz < sizeof(gpt_partent) || head.parts_ent_sz > 4096
+       || head.num_parts == 0 || head.num_parts > 1024 || head.lba_part_ent == 0){
+        draw_string("GPT: invalid geometry, skipping\n");
+        asm("cli");
+        return;
+    }
+
+	char *esect = k_obj_alloc(head.parts_ent_sz);
 
 
     for(unsigned long i=0; i < head.num_parts; ++i){
 
       //z  //draw_hex(head->lba_part_ent*512+((i*head->parts_ent_sz)));
-        in->read_func(in->inode, head.lba_part_ent*512 + (i * head.parts_ent_sz), head.parts_ent_sz, esect);
+        if(in->read_func(in->inode, head.lba_part_ent*512 + (i * head.parts_ent_sz), head.parts_ent_sz, esect) <= 0)
+            break;
 
 
 		        
@@ -145,6 +160,7 @@ asm("sti");
 
 
     }
+    k_obj_free(esect);
 
     asm("cli");
 }

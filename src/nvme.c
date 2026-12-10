@@ -81,6 +81,15 @@ void nvme_send_io_cmd(nvme_disk *in, unsigned long off_sects, unsigned long opco
     
     mem_set(&cmd, 0, sizeof(nvme_sub_queue_ent));;
 
+    if(in == 0 || num_sects == 0)
+        return;
+
+    //bail if the xfer is too big for one prp list page (512 ents)
+    if(num_sects > (8 + 512 * 8))
+        return;
+    unsigned long npages = (num_sects > (4096 / 512))
+                         ? ((num_sects * 512 - 4096) / 4096 + 1) : 0;
+
     cmd.cint0.cid = ++io_cmdid_c;
     cmd.cint0.opcode = opcode;
     cmd.nsid = in->id;
@@ -92,12 +101,12 @@ void nvme_send_io_cmd(nvme_disk *in, unsigned long off_sects, unsigned long opco
 
     void** prp2 = k_pageobj_alloc(&page_heap, 4096);
 
-    if(num_sects >= (4096 / 512)){
+    if(npages > 0){
 		
         cmd.prp2 = (unsigned long)page_lookup_paddr(prp2);
         
         
-        for(unsigned long  i=0;i<((num_sects*512 - (4096))/4096)+1; ++i){
+        for(unsigned long  i=0;i<npages; ++i){
 			prp2_vm[i] = k_pageobj_alloc(&page_heap, 4096);
 			prp2[i] = page_lookup_paddr(prp2_vm[i]);
 		
@@ -197,6 +206,9 @@ DISKMAN_WRITE_FUNC(nvme_write_disk){
 
     nvme_disk *disk = nvme_find_disk_from_inode(id);
 
+    if(disk == 0 || num_bytes == 0 || num_bytes/512 > (8 + 512 * 8))
+        return -1;
+
     nvme_send_io_cmd(disk, off_bytes, /*opcode*/1, num_bytes/512, buf);
 
     //supposed to return write sects, not fucntional for now
@@ -209,6 +221,8 @@ DISKMAN_READ_FUNC(nvme_read_disk){
 	
 
     if(disk == 0) return 0;
+    if(num_bytes == 0) return 0;
+    if(num_bytes/512 > (8 + 512 * 8)) return -1;
    
     
     unsigned long buf_sz = num_bytes ;

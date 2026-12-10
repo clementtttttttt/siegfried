@@ -164,17 +164,19 @@ void dump_hashroot(extfs_hashdir_root *in){
 void extfs_read_inodes_blk_desc(diskman_ent *d, ino_t inode, extfs_bgrp_desc *in){
 
     extfs_disk_info *inf = d->fs_disk_info;
-        unsigned long sz_s = inf -> blksz_bytes ;
-        
-     //  draw_string("block group=");
-       //draw_hex((((inode-1) / (((extfs_disk_info*)d->fs_disk_info) -> inodes_per_grp))) );
 
-	//draw_string("bgd blocks=");
+    mem_set(in, 0, sizeof(*in));
+
+    //bail on junk geometry, else we div by zero or read garbage
+    if(!inf || inode < 1 || inf->inodes_per_grp == 0
+       || inf->bgdt_sz_b == 0 || inf->bgdt_sz_b > 4096 || inf->blksz_bytes == 0)
+        return;
+
+    unsigned long sz_s = inf -> blksz_bytes ;
 	
 	size_t idx =                           (((inode-1) / (((extfs_disk_info*)d->fs_disk_info) -> inodes_per_grp)))  * inf->bgdt_sz_b  
                      + ((extfs_disk_info*)d->fs_disk_info)->blk_start * sz_s /*sb blk addr*/
                      + sz_s;
-
 
     d->read_func(d->inode,
                     idx
@@ -187,27 +189,23 @@ void extfs_read_inodes_blk_desc(diskman_ent *d, ino_t inode, extfs_bgrp_desc *in
 
 void extfs_read_inode_struct(extfs_inode * inode_tab,diskman_ent *d, ino_t inode){
 
-       	
+	extfs_disk_info *inf = d->fs_disk_info;
 
+	mem_set(inode_tab, 0, sizeof(*inode_tab));
+
+	if(!inf || inode < 1 || inf->inodes_per_grp == 0
+	   || inf->inode_struct_sz_b < 128 || inf->inode_struct_sz_b > inf->blksz_bytes)
+		return;
 
 	extfs_bgrp_desc bd; 
 	extfs_read_inodes_blk_desc(d, inode, &bd);
-	
 
-
-	//FIXME: 64bit extfs address
-        extfs_disk_info *inf = d->fs_disk_info;
+	//inode table at block 0 is never valid, bail instead of reading block 0
+	if(bd.blk_inode_tab == 0)
+		return;
 
         size_t sz_s = inf -> blksz_bytes ;
 
-	//draw_string("inode=");
-	//draw_hex(inode);
-	//draw_string("off=");
-	//	draw_hex(  bd.blk_inode_tab*sz_s
-      //  + ((((inode-1) % inf->inodes_per_grp) * inf->inode_struct_sz_b) )
-       //)/;
-      //  	draw_string("off2=");
-		//draw_hex(bd.blk_inode_tab);
         //reads INODE ENTRY in INODE TABLE not BLOCK GROUP DESC
 
         d->read_func(d->inode,
@@ -217,11 +215,6 @@ void extfs_read_inode_struct(extfs_inode * inode_tab,diskman_ent *d, ino_t inode
 
         ,sizeof(extfs_inode), inode_tab);
 
-
-
-		
-	
-        //return (extfs_inode *)((unsigned long)((unsigned long)inode_tab + inf->inode_struct_sz_b * ((inode - 1 ) % (512/inf->inode_struct_sz_b))));
 }
 
 size_t extfs_get_ino_szin_bytes(extfs_inode *inode_tab){
@@ -255,7 +248,7 @@ extfs_blk_list *extfs_new_pair(extfs_blk_list **root, unsigned long num, unsigne
 
 }
 
-extfs_blk_list *extfs_parse_extent_tree(diskman_ent *d, extfs_extent_head *head, extfs_blk_list **ptr_root){
+extfs_blk_list *extfs_parse_extent_tree(diskman_ent *d, extfs_extent_head *head, extfs_blk_list **ptr_root, unsigned depth){
 
     extfs_blk_list *new_ptr = 0;
 
@@ -265,12 +258,28 @@ extfs_blk_list *extfs_parse_extent_tree(diskman_ent *d, extfs_extent_head *head,
     }
     else root = &new_ptr;
 
+    extfs_disk_info *inf = d->fs_disk_info;
+
+    //check the node before trusting any of its fields
+    if(!head || !inf || inf->blksz_bytes == 0)
+        return *root;
+    if(head->magic != EXTFS_EXTENT_MAGIC)
+        return *root;
+    if(depth > EXTFS_MAX_EXTENT_DEPTH)
+        return *root;
+
+    //dont let ents be bigger than one block can hold
+    unsigned max_by_blk = (inf->blksz_bytes - sizeof(extfs_extent_head)) / sizeof(extfs_extent_int);
+    unsigned ents = head->ents;
+    if(ents > max_by_blk) ents = max_by_blk;
+    if(head->max_ents && ents > head->max_ents) ents = head->max_ents;
+
     if(head->depth == 0){
 
 
         extfs_extent_end *end = (extfs_extent_end*)(head + 1);
 
-        for(unsigned long i=0; i<head->ents; ++i){
+        for(unsigned long i=0; i<ents; ++i){
 
             extfs_new_pair(root, end->num_blks, (unsigned long)end->blk_dat | ((unsigned long)end->blk_dat_h << 32), end->blk_f_off);
 
@@ -281,7 +290,7 @@ extfs_blk_list *extfs_parse_extent_tree(diskman_ent *d, extfs_extent_head *head,
 
 
         extfs_extent_int *start = (extfs_extent_int*)(head + 1);
-        extfs_extent_int *end = start + head->ents;
+        extfs_extent_int *end = start + ents;
 
 
 
@@ -296,22 +305,27 @@ extfs_blk_list *extfs_parse_extent_tree(diskman_ent *d, extfs_extent_head *head,
 			subh = k_obj_alloc(512);
             d->read_func(d->inode, ((unsigned long)start->blk_child_low | ((unsigned long)start->blk_child_h << 32)) * inf->blksz_bytes  , 512, subh);
 
-            unsigned long sects_sz = (sizeof(extfs_extent_int) * subh->ents + sizeof(extfs_extent_head));
+            //clamp sub node size to what one block can hold
+            unsigned sub_ents = subh->ents;
+            unsigned sub_max_by_blk = (inf->blksz_bytes - sizeof(extfs_extent_head)) / sizeof(extfs_extent_int);
+            if(sub_ents > sub_max_by_blk) sub_ents = sub_max_by_blk;
+            if(subh->max_ents && sub_ents > subh->max_ents) sub_ents = subh->max_ents;
+            unsigned long sects_sz = (sizeof(extfs_extent_int) * sub_ents + sizeof(extfs_extent_head));
+            if(sects_sz > inf->blksz_bytes) sects_sz = inf->blksz_bytes;
 
             k_obj_free(subh);
-            subh=k_obj_alloc(sects_sz );
+            subh=k_obj_alloc(sects_sz ? sects_sz : sizeof(extfs_extent_head));
 
 
             d->read_func(d->inode, ((unsigned long)start->blk_child_low | ((unsigned long)start->blk_child_h << 32)) * inf->blksz_bytes  , sects_sz, subh);
 
 
-            if(subh->magic != 0xf30a){
-                draw_string("HEAD INVALID MAGIC! IS ");
-                draw_hex(subh->magic);
+            if(subh->magic != EXTFS_EXTENT_MAGIC){
+                k_obj_free(subh);
                 ++start;
                 continue;
             }
-            extfs_parse_extent_tree(d, subh, root);
+            extfs_parse_extent_tree(d, subh, root, depth + 1);
 
             ++start;
 			k_obj_free(subh);
@@ -370,22 +384,38 @@ DISKMAN_FCLOSE_FUNC(extfs_fclose){
 					ino_t extfs_find_inode_from_name_and_set_name(char *path, unsigned long disk_id,char* new_name,ino_t *par);
 
 ino_t extfs_resolve_symlink(ino_t cwd,ino_t disk_id, ino_t symlink_node, extfs_inode *f_info){
-					char *symlink_str = k_obj_calloc(extfs_get_ino_szin_bytes(f_info)+2,1);
+					static int symlink_depth = 0;
+					if(++symlink_depth > 40){
+						--symlink_depth;
+						return -ELOOP;
+					}
 
-					if(f_info->sz_in_bytes_l < 60){ //stored in extent stuff
-							mem_cpy(symlink_str, f_info->blk_data_ptrs, f_info->sz_in_bytes_l);
+					unsigned long sl_sz = f_info->sz_in_bytes_l;
+					if(sl_sz > PATH_MAX){
+						--symlink_depth;
+						return -ENAMETOOLONG;
+					}
+
+					char *symlink_str = k_obj_alloc(sl_sz + 1);
+					mem_set(symlink_str, 0, sl_sz + 1);
+
+					if(sl_sz < 60){ //stored in extent stuff
+							mem_cpy(symlink_str, f_info->blk_data_ptrs, sl_sz);
 
 					}
 					else{
 						extfs_inode i ;
 						extfs_read_inode_struct(&i, diskman_find_ent(disk_id), symlink_node);
-						extfs_read_inode_contents(diskman_find_ent(disk_id), &i, symlink_str, f_info->sz_in_bytes_l,0);
+						extfs_read_inode_contents(diskman_find_ent(disk_id), &i, symlink_str, sl_sz,0);
 					}
 					draw_string("symlink=");
 					draw_string(symlink_str);
 					
 					//FIXME: add cwd
-					return extfs_find_inode_from_name_and_set_name(symlink_str, disk_id, 0, 0);
+					ino_t ret = extfs_find_inode_from_name_and_set_name(symlink_str, disk_id, 0, 0);
+					k_obj_free(symlink_str);
+					--symlink_depth;
+					return ret;
 }
 
 
@@ -512,8 +542,12 @@ ino_t extfs_find_finode_from_dir(diskman_ent *d, ino_t dir_inode,char *name){
     extfs_read_inode_struct(&dir_struct, d, dir_inode);
     
     size_t dir_sz = extfs_get_ino_szin_bytes(&dir_struct);
+    if(dir_sz > EXTFS_MAX_DIR_SZ)
+        return -E2BIG;
+    if(dir_sz < sizeof(extfs_dirent))
+        dir_sz = sizeof(extfs_dirent);
     extfs_dirent * root_dirents = (extfs_dirent*)k_obj_calloc(dir_sz, 1);
-    ;
+    extfs_dirent * root_base = root_dirents;
 
 		/*
 
@@ -537,26 +571,38 @@ ino_t extfs_find_finode_from_dir(diskman_ent *d, ino_t dir_inode,char *name){
 			draw_hex(-ret);
 			void idt_print_stacktrace(unsigned long*);
 			idt_print_stacktrace(__builtin_frame_address(0));
+			k_obj_free(root_base);
 			return ret;
 		}
         
        
 
-        while(root_dirents->inode && root_dirents->ent_sz){
+        char *pos = (char*)root_dirents;
+        char *endpos = (char*)root_dirents + dir_sz;
+        while(pos + sizeof(extfs_dirent) <= endpos && root_dirents->inode && root_dirents->ent_sz){
+
+            if(root_dirents->ent_sz < sizeof(extfs_dirent) || (root_dirents->ent_sz & 3))
+                break;
+            if(pos + root_dirents->ent_sz > endpos)
+                break;
 
             if(str_len(name) == root_dirents->namelen_l && !mem_cmp(name, root_dirents->name, MIN(str_len(name),root_dirents->namelen_l))){
 					
-			return root_dirents->inode;
+			ino_t found = root_dirents->inode;
+			k_obj_free(root_base);
+			return found;
 
             }
 
             //  draw_string_w_sz(root_dirents->name,root_dirents->ent_sz);
-            root_dirents = (void*)(((unsigned long)root_dirents) + root_dirents->ent_sz);
+            pos += root_dirents->ent_sz;
+            root_dirents = (void*)pos;
 
 
         }
 
  
+        k_obj_free(root_base);
         return -ENOENT;
 
 }
@@ -574,6 +620,10 @@ long
 		if(!(inode_tab->types_n_perm & EXTFS_DIR_TYPE) ){ //not a dir        
 			return -ENOTDIR;
 		}
+
+		size_t dir_sz = extfs_get_ino_szin_bytes(inode_tab);
+		if(dir_sz > EXTFS_MAX_DIR_SZ)
+			return -E2BIG;
 		
 
 
@@ -606,7 +656,18 @@ long
 					
 					// off2 += extfs_read_inode_contents(d, dir_ino, ((char*)parent)+0x18, 512,hash_root->ents[i].block*inf->blksz_bytes+off2);
 				}
-				while(1);
+				{
+					size_t off = inf->blksz_bytes;
+					unsigned cnt = hash_root->count_ents;
+					if(cnt > EXTFS_MAX_HTREE_ENTS) cnt = EXTFS_MAX_HTREE_ENTS;
+					for(unsigned i = 1; i < cnt; ++i){
+						if(off + inf->blksz_bytes > dir_sz) break;
+						long r = extfs_read_inode_contents(d, inode_tab, (char*)buf + off, inf->blksz_bytes, (unsigned long)hash_root->ents[i].block * inf->blksz_bytes);
+						if(r <= 0) break;
+						off += inf->blksz_bytes;
+					}
+					ret = (long)off;
+				}
 				
 			
 			 }
@@ -627,19 +688,35 @@ DISKMAN_READ_DIR_FUNC(extfs_freaddir){
 		extfs_inode i;
 		extfs_read_inode_struct(&i, diskman_find_ent(in->di), in->inode);
 		
-		extfs_dirent * dir_dirents = (extfs_dirent*)k_obj_calloc(extfs_get_ino_szin_bytes(&i),1);
+		size_t fsz = extfs_get_ino_szin_bytes(&i);
+		if(fsz > EXTFS_MAX_DIR_SZ){
+			return names;
+		}
+		if(fsz < sizeof(extfs_dirent))
+			fsz = sizeof(extfs_dirent);
+		extfs_dirent * dir_dirents = (extfs_dirent*)k_obj_calloc(fsz,1);
+		extfs_dirent * dir_start = dir_dirents;
 
         extfs_read_dir_dirents(diskman_find_ent(in->di), &i,  dir_dirents);
        
         unsigned long idx =0 ;
-        while(dir_dirents->ent_sz && dir_dirents->inode){
+        char *pos = (char*)dir_dirents;
+        char *endpos = (char*)dir_dirents + fsz;
+        while(pos + sizeof(extfs_dirent) <= endpos && dir_dirents->ent_sz && dir_dirents->inode){
+
+            if(dir_dirents->ent_sz < sizeof(extfs_dirent) || (dir_dirents->ent_sz & 3))
+                break;
+            if(pos + dir_dirents->ent_sz > endpos)
+                break;
 
             mem_cpy(names[idx++], dir_dirents->name, dir_dirents->namelen_l);
              
-            dir_dirents = (void*)(((unsigned long)dir_dirents) + dir_dirents->ent_sz);
+            pos += dir_dirents->ent_sz;
+            dir_dirents = (void*)pos;
 
 
         }
+		k_obj_free(dir_start);
 		return names;
 } 
 
@@ -670,36 +747,53 @@ int extfs_find_name_from_parent(diskman_ent *d, ino_t dir_inode, ino_t target,ch
     
     extfs_inode i;
     extfs_read_inode_struct(&i, d, dir_inode);
-    char root_dirents_mem[extfs_get_ino_szin_bytes(&i)];
-    extfs_dirent * root_dirents = (extfs_dirent*)root_dirents_mem
-    ;
+    size_t dir_sz = extfs_get_ino_szin_bytes(&i);
+    if(dir_sz > EXTFS_MAX_DIR_SZ)
+        return -E2BIG;
+    if(dir_sz < sizeof(extfs_dirent))
+        dir_sz = sizeof(extfs_dirent);
+    extfs_dirent * root_dirents = (extfs_dirent*)k_obj_alloc(dir_sz);
+    extfs_dirent * root_base = root_dirents;
 
         long ret;
         if((ret=extfs_read_dir_dirents(d, &i,  root_dirents) )<=0){
 						draw_string("ERR!");
 			draw_hex(-ret);
+			k_obj_free(root_base);
 			return ret;
 		}
         
        
 
-        while(root_dirents->inode && root_dirents->ent_sz){
+        char *pos = (char*)root_dirents;
+        char *endpos = (char*)root_dirents + dir_sz;
+        while(pos + sizeof(extfs_dirent) <= endpos && root_dirents->inode && root_dirents->ent_sz){
+
+            if(root_dirents->ent_sz < sizeof(extfs_dirent) || (root_dirents->ent_sz & 3))
+                break;
+            if(pos + root_dirents->ent_sz > endpos)
+                break;
 
             if(root_dirents->inode == target){
 
-				mem_set(name,0,root_dirents->namelen_l+1);
-				mem_cpy(name, root_dirents->name, root_dirents->namelen_l);
+				unsigned int nlen = root_dirents->namelen_l;
+				if(nlen >= NAME_MAX) nlen = NAME_MAX - 1;
+				mem_set(name,0,nlen+1);
+				mem_cpy(name, root_dirents->name, nlen);
+				k_obj_free(root_base);
 				return 0;
 
             }
 
             //  draw_string_w_sz(root_dirents->name,root_dirents->ent_sz);
-            root_dirents = (void*)(((unsigned long)root_dirents) + root_dirents->ent_sz);
+            pos += root_dirents->ent_sz;
+            root_dirents = (void*)pos;
 
 
         }
 
  
+        k_obj_free(root_base);
         return -ENOENT;
 
 }
@@ -724,31 +818,41 @@ DISKMAN_OPEN_DIR_FUNC(extfs_fopendir){
 		extfs_read_inode_struct(&dir_struct, d, dir_inode);
         
         size_t dir_sz = extfs_get_ino_szin_bytes(&dir_struct);
+        if(dir_sz > EXTFS_MAX_DIR_SZ)
+            return -E2BIG;
+        if(dir_sz < sizeof(extfs_dirent))
+            dir_sz = sizeof(extfs_dirent);
         
-		char dir_dirents_mem[dir_sz];
-
-        extfs_dirent * dir_dirents = (extfs_dirent*)dir_dirents_mem;
+		extfs_dirent * dir_dirents = (extfs_dirent*)k_obj_alloc(dir_sz);
 
         
-        mem_set(dir_dirents_mem, 0, dir_sz);
+        mem_set(dir_dirents, 0, dir_sz);
         
         long ret = extfs_read_dir_dirents(d, &dir_struct,  dir_dirents);
         
    
         if(ret <= 0){
-
+			k_obj_free(dir_dirents);
 			return ret;
 		}
         
         int count = 0;
         
         void *dir_dirents_2 = dir_dirents;
+        char *pos = (char*)dir_dirents;
+        char *endpos = (char*)dir_dirents + dir_sz;
 
-        while(dir_dirents->ent_sz&& dir_dirents->inode){
+        while(pos + sizeof(extfs_dirent) <= endpos && dir_dirents->ent_sz && dir_dirents->inode){
+
+            if(dir_dirents->ent_sz < sizeof(extfs_dirent) || (dir_dirents->ent_sz & 3))
+                break;
+            if(pos + dir_dirents->ent_sz > endpos)
+                break;
 
 			++count;
              
-            dir_dirents = (void*)(((unsigned long)dir_dirents) + dir_dirents->ent_sz);
+            pos += dir_dirents->ent_sz;
+            dir_dirents = (void*)pos;
 
 
         }
@@ -782,6 +886,7 @@ DISKMAN_OPEN_DIR_FUNC(extfs_fopendir){
 		dir->di = dm_inode;
 		dir->parent = par;
 		
+		k_obj_free(dir_dirents_2);
 		return 0;
 }
 
@@ -833,7 +938,7 @@ size_t extfs_read_inode_contents(diskman_ent *d, extfs_inode * in, void* buf, lo
 
 	
 	
-			extfs_blk_list *blks = extfs_parse_extent_tree(d, (extfs_extent_head*)inode_tab.blk_data_ptrs,0);
+			extfs_blk_list *blks = extfs_parse_extent_tree(d, (extfs_extent_head*)inode_tab.blk_data_ptrs,0,0);
 			extfs_blk_list *root = blks;
 
 			while(count > 0 && blks){

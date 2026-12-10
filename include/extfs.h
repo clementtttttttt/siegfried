@@ -270,6 +270,13 @@ typedef struct extfs_blk_list{
 #define EXTFS_DIR_TYPE 0x4000
 #define EXTFS_SYMLINK_TYPE 0xa000
 #define EXTFS_HASHED_IDX_FLAG 0x1000
+
+//sanity limits, cuz a disk can be full of junk and we cant trust it
+#define EXTFS_EXTENT_MAGIC      0xf30a
+#define EXTFS_MAX_EXTENT_DEPTH  5
+#define EXTFS_MAX_DIR_SZ        (16UL * 1024 * 1024)  //no absurd dir sizes
+#define EXTFS_MAX_HTREE_ENTS    1024                  //clamp hash index ent count, else this thing loops forever
+
 void extfs_enum(diskman_ent *d);
 
 extfs_bgrp_desc *extfs_read_blk_desc(diskman_ent *d, ino_t inode, extfs_bgrp_desc *descs_16x);
