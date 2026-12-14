@@ -7,17 +7,17 @@ typedef long ino_t;
 
 typedef long off_t;
 
-typedef __uint128_t sigset_t;
+typedef unsigned long sigset_t;
 typedef long pid_t;
 typedef long		ssize_t;
 typedef unsigned long size_t;
-typedef __uint128_t time_t;
+typedef long time_t;
 typedef unsigned long uid_t;
 typedef unsigned long gid_t;
 typedef unsigned short mode_t;
 typedef long clock_t;
 typedef unsigned long wctype_t;
-typedef __uint128_t uuid_t;
+typedef unsigned char uuid_t[16];
 
 struct stat {
 	uint16_t	st_dev;

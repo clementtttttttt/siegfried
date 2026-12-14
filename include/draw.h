@@ -7,4 +7,4 @@ void draw_scroll_text_buf(void);
 void draw_string_w_sz(const char* str, unsigned int sz);
 void draw_swap_textbuf(void);
 void hexdump(void *ptr, int i);
-void draw_uuid(uuid_t in);
+void draw_uuid(const uuid_t in);

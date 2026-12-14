@@ -316,12 +316,17 @@ void hexdump(void *ptr, unsigned long i2){
 
 }
 
-void draw_uuid(uuid_t in){
+void draw_uuid(const uuid_t in){
     char hexlookup[] = "0123456789ABCDEF";
 
-    for(int i=0;i<32;++i){
-        char c = hexlookup[((in>>((15-i)*4))&0xf)];
-        draw_append_text_buf(c);
+    //print both little endian halves back as the original 32 hex chars
+    for(int i=7;i>=0;--i){
+        draw_append_text_buf(hexlookup[in[i]>>4]);
+        draw_append_text_buf(hexlookup[in[i]&0xf]);
+    }
+    for(int i=15;i>=8;--i){
+        draw_append_text_buf(hexlookup[in[i]>>4]);
+        draw_append_text_buf(hexlookup[in[i]&0xf]);
     }
     draw_append_text_buf('\n');
 

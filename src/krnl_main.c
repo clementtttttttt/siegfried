@@ -76,7 +76,7 @@ void krnl_main(unsigned int bootmagic, unsigned int* m_info_old){
         krnl_init_inode = 5;
 
 	
-	uuid_t root_uuid = 0;
+	uuid_t root_uuid = {0};
 
     struct multiboot_tag *tag_ptr = (struct multiboot_tag *)&(m_info[2]);
     while(((unsigned long long) tag_ptr - (unsigned long long) m_info) < sz){
@@ -212,7 +212,7 @@ draw_string("FBADDR=");
 			
 			if(res.sz == (str_len("ruuid=") + 2 * (128/8))){ 
 				
-				root_uuid = str_to_uuid(&krnl_cmdline[res.off + str_len("ruuid=")]);
+				str_to_uuid(&krnl_cmdline[res.off + str_len("ruuid=")], root_uuid);
 				
 			}
 			else{

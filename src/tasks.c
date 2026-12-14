@@ -200,7 +200,11 @@ void tasks_setup(uuid_t root_uuid){
     asm volatile("movw $0x28, %%ax; ltrw %%ax":::"ax");
 
 	uint64_t dsk = krnl_init_inode;
-    if(root_uuid != 0){
+	int root_set = 0;
+	for(int i=0;i<16;++i){
+		if(root_uuid[i]){ root_set = 1; break; }
+	}
+    if(root_set){
 		dsk = diskman_find_from_uuid(root_uuid);
 		krnl_init_inode = dsk;	 //TODO: get rid of this stupid global variable
 	}

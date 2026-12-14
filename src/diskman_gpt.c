@@ -147,7 +147,7 @@ asm("sti");
 
 		    
         draw_string("\nFOUND PART: PART_UUID=");
-        draw_uuid(*(uuid_t*)&ent->part_guid);
+        draw_uuid((unsigned char*)&ent->part_guid);
         draw_string("\n");
         draw_string("PARTNAME=");
         draw_string_w_sz(ent->partname, 72);

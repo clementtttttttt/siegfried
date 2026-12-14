@@ -38,7 +38,7 @@ diskman_ent *diskman_new_ent(){
     return ret;
 }
 
-ino_t diskman_find_from_uuid(uuid_t u){
+ino_t diskman_find_from_uuid(const uuid_t u){
 	diskman_ent *it = disks;
 			draw_uuid(u);
 
@@ -46,7 +46,7 @@ ino_t diskman_find_from_uuid(uuid_t u){
 		if(it->uuid_len != 0){
 		
 			draw_uuid(*(uuid_t*)it->uuid);
-			if(!mem_cmp(&u, it->uuid, it->uuid_len)){
+			if(!mem_cmp(u, it->uuid, it->uuid_len)){
 				return it->inode;
 			}
 		}

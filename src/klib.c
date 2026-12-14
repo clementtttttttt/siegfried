@@ -254,30 +254,27 @@ unsigned long find_num_len(char *str){
 
 }
 
-uuid_t str_to_uuid(const char *str){
-	uuid_t ret = 0;
-	
-	for(int i=0;i<32; ++i){
-		if(str[i] >= '0' && str[i] <= '9'){
-			ret |= str[i] - '0';
-		}
-		if(str[i] >= 'A' && str[i] <= 'F'){
-			ret |= str[i] - 'A' + 0xA;
-		}	
-		if(str[i] >= 'a' && str[i] <= 'f'){
-			ret |= str[i] - 'a' + 0xa;
-		}		
-		if(i<31){
-			ret <<= 4;
-		}	
+static unsigned long uuid_nibble(char c){
+	if(c >= '0' && c <= '9') return c - '0';
+	if(c >= 'A' && c <= 'F') return c - 'A' + 0xA;
+	if(c >= 'a' && c <= 'f') return c - 'a' + 0xa;
+	return 0;
+}
+
+void str_to_uuid(const char *str, uuid_t out){
+	unsigned long first = 0, last = 0;
+
+	//same value the old 128bit code built: first 16 hex chars are the low word, last 16 the high word
+	for(int i=0;i<16; ++i){
+		first = (first << 4) | uuid_nibble(str[i]);
+		last  = (last  << 4) | uuid_nibble(str[16 + i]);
 	}
-	
-	uint64_t lower = ret & 0xffffffffffffffff;
-	ret >>= 64;
-	ret |= (uuid_t) lower << 64;
-	
-	return ret;
-	
+
+	//store little endian so memory matches the old (uuid_t)value
+	for(int i=0;i<8; ++i){
+		out[i]     = (first >> (8*i)) & 0xff;
+		out[8 + i] = (last  >> (8*i)) & 0xff;
+	}
 }
 
 int str_cmp(char* str1, char* str2){
