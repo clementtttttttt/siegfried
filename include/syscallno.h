@@ -59,7 +59,7 @@ inline static void* syscall4(syscalls_t func,void* in1, void* in2,void*  in3, vo
 inline static void* syscall6(syscalls_t func,void* in1, void* in2, void* in3, void* in4, void* in5,void* in6){
     
     unsigned long retval;
-    asm volatile ("mov %4, %%r8; mov %5, %%r9; push %6 ;int $0xf0":"=a"(retval):"D"(func), "S"(in1), "d"(in2), "c"(in3), "r"(in4), "r"(in5), "r"(in6));
+    asm volatile ("mov %4, %%r8; mov %5, %%r9 ;int $0xf0":"=a"(retval):"D"(func), "S"(in1), "d"(in2), "c"(in3), "r"(in4), "r"(in5), "r"(in6));
     return (void*)retval;
 }
 

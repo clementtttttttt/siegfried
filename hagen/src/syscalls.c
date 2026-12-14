@@ -119,10 +119,9 @@ mode_t umask(mode_t cmask){
 
 int read(int file, char *buf, int len){
 	syscall_siegfried_file *f = fds[file];
-	syscall4(sys_read, f, buf, (void*)len, 0);
+	long ret = (long)syscall4(sys_read, f, buf, (void*)len, 0); //TODO: proper err type
 	
-	#warning TODO proper errcode return
-	return 0; 
+	return ret; 
 }
 /*
 caddr_t sbrk(int incr);
